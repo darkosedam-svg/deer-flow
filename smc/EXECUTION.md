@@ -4,6 +4,12 @@ Working tracker for the 90-day plan (W1 = 28 Jul 2026). Engineering work
 lives in this `smc/` directory until it's split into the repos Plan B
 specifies. Update this file every session.
 
+> **Calendar note (20 Dec 2026):** the original W1–W13 window (28 Jul →
+> 26 Oct) has passed; engineering resumed Dec 20. The milestone CONTENT
+> below remains the build order; the dates are historical. Plan A's gates
+> (K1–K5), launch sequencing, and all business-side deadlines need a
+> re-planned calendar from Darko before any launch step is scheduled.
+
 ## Why this is inside the deer-flow fork
 
 This Claude session is scoped to `darkosedam-svg/deer-flow` only. Each
@@ -27,8 +33,8 @@ tests) so splitting out is `git mv` + push, no rework:
 | M1 Lite script published | **Mon 17 Aug** | 🟡 Script drafted (`pine/lite/`), publication checklist in `pine/README.md`. Needs: TradingView compile, 5×3 visual pass, read House Rules, publish |
 | M2 detectors parity-quality | Mon 24 Aug | 🟡 5 detectors done with prefix-invariance + golden tests (26 offline tests green). Remaining: parameter surface alignment during M4 |
 | M3 backtest + PDF report | **Mon 24 Aug** | 🟡 **Pipeline done & exit criterion met**: one command (`scripts/run_backtest.py`) regenerates the report — walk-forward (6m/3m), per-instrument costs, bootstrap CIs, drawdown-annotated equity curve, sample sizes everywhere. Ran live on 125k real BTC 15m bars. **Remaining:** EURUSD + ES/SPX CSVs, strategy research (see finding below), PDF (WeasyPrint at deploy) |
-| M4 parity harness ≥98% | Mon 24 Aug | 🟡 `parity/diff.py` built + self-tested (synthetic export → 100% match; perturbation → gate fails correctly). **Remaining:** parity Pine variant + one real TradingView CSV export from you |
-| M5 Pro script | Mon 7 Sep | ⬜ Not started |
+| M4 parity harness ≥98% | Mon 24 Aug | 🟡 `parity/diff.py` built + self-tested; **parity Pine variant now written** (`pine/parity/`). Remaining: one chart CSV export from you, run the gate |
+| M5 Pro script | Mon 7 Sep | 🟡 **Drafted** (`pine/pro/ict_smc_pro.pine`): trend-gated sweep signals (research-backed ATR×2 stops), quality-scored OBs, MTF confluence (`lookahead_off`, prior confirmed value), engine-identical live stats panel with sample-size honesty, JSON alerts. Needs: TradingView compile, M4 parity pass, panel-vs-Python check |
 | M6 payment stack tested live | **Mon 14 Sep** | 🟡 Core scaffold done+tested: HMAC verify, idempotency, entitlements, grant/revoke queue, lifetime-immunity. Remaining: email/Discord workers, reconciliation, admin auth, live €1 test |
 | M7 forward-test automation | Mon 28 Sep | ⬜ Not started |
 
