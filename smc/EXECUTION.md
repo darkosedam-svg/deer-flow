@@ -12,9 +12,19 @@ specifies. Update this file every session.
 
 ## Why this is inside the deer-flow fork
 
-This Claude session is scoped to `darkosedam-svg/deer-flow` only. Each
-subdirectory is a self-contained project (own `pyproject.toml`, `.gitignore`,
-tests) so splitting out is `git mv` + push, no rework:
+> **SPLIT COMPLETE (20 Dec 2026):** each subproject now lives in its own
+> repo, which is the canonical home going forward — this `smc/` tree is
+> frozen as the PR #4 historical record:
+> - `darkosedam-svg/smc-research` (private) ← `smc-research/`
+> - `darkosedam-svg/vendor-ops` (private) ← `vendor-ops/`
+> - `darkosedam-svg/pine` (private) ← `pine/`
+> - `darkosedam-svg/ict-smc-detector` (public): streaming detectors
+>   contributed via PR #2 (fvg, order_block, structure, sessions —
+>   `liquidity.py` stays private per Plan B's paid/free boundary).
+
+This Claude session was originally scoped to `darkosedam-svg/deer-flow`
+only. Each subdirectory is a self-contained project (own `pyproject.toml`,
+`.gitignore`, tests) so splitting out was `git init` + push, no rework:
 
 | Directory | Destined repo | Visibility |
 |---|---|---|
