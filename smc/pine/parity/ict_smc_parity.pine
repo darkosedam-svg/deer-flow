@@ -1,0 +1,125 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
+// © [your TradingView username]
+//
+// PARITY HARNESS VARIANT — not for publication. Add to a clean chart, then
+// TradingView → chart menu → "Export chart data…" → CSV. Feed the CSV to
+// smc-research/parity/diff.py (diff_export). Plot titles MUST match
+// DEFAULT_COLUMN_MAP exactly: fvg_bull, fvg_bear, ob_bull, ob_bear,
+// bos_bull, bos_bear, choch_bull, choch_bear, sweep_bull, sweep_bear.
+// Each series carries the signal's reference price on its confirmation bar
+// and na otherwise. Detection logic is byte-for-byte the Lite/Pro semantics.
+//@version=6
+indicator("ICT/SMC Parity Export", overlay = false, max_lines_count = 10)
+
+swingStrength = input.int(3, "Swing strength", minval = 2, maxval = 10)
+obDispFactor  = input.float(2.0, "OB displacement factor", minval = 1.1, maxval = 5.0, step = 0.1)
+
+// ── FVG (FVGDetector: created on the 3rd bar; midpoint as reference price) ──
+bool fvgBullNow = low > high[2]
+bool fvgBearNow = high < low[2]
+float fvgBullPx = fvgBullNow ? (low + high[2]) / 2 : na
+float fvgBearPx = fvgBearNow ? (low[2] + high) / 2 : na
+
+// ── Structure (StructureDetector) ──
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var bool  highBroken    = false
+var bool  lowBroken     = false
+var int   trendDir      = 0
+
+ph = ta.pivothigh(high, swingStrength, swingStrength)
+pl = ta.pivotlow(low, swingStrength, swingStrength)
+if not na(ph)
+    lastSwingHigh := ph
+    highBroken := false
+if not na(pl)
+    lastSwingLow := pl
+    lowBroken := false
+
+float bosBullPx = na
+float bosBearPx = na
+float chochBullPx = na
+float chochBearPx = na
+
+if not na(lastSwingHigh) and not highBroken and close > lastSwingHigh
+    highBroken := true
+    if trendDir == -1
+        chochBullPx := lastSwingHigh
+    else
+        bosBullPx := lastSwingHigh
+    trendDir := 1
+if not na(lastSwingLow) and not lowBroken and close < lastSwingLow
+    lowBroken := true
+    if trendDir == 1
+        chochBearPx := lastSwingLow
+    else
+        bosBearPx := lastSwingLow
+    trendDir := -1
+
+// ── Liquidity sweeps (LiquiditySweepDetector; reference = swept level) ──
+var array<float> liqHighs = array.new_float()
+var array<float> liqLows  = array.new_float()
+float sweepBullPx = na
+float sweepBearPx = na
+
+if array.size(liqHighs) > 0
+    for i = array.size(liqHighs) - 1 to 0
+        lvl = array.get(liqHighs, i)
+        if high > lvl and close < lvl
+            array.remove(liqHighs, i)
+            sweepBearPx := lvl
+        else if close > lvl
+            array.remove(liqHighs, i)
+if array.size(liqLows) > 0
+    for i = array.size(liqLows) - 1 to 0
+        lvl = array.get(liqLows, i)
+        if low < lvl and close > lvl
+            array.remove(liqLows, i)
+            sweepBullPx := lvl
+        else if close < lvl
+            array.remove(liqLows, i)
+
+if not na(ph)
+    array.push(liqHighs, ph)
+    if array.size(liqHighs) > 50
+        array.shift(liqHighs)
+if not na(pl)
+    array.push(liqLows, pl)
+    if array.size(liqLows) > 50
+        array.shift(liqLows)
+
+// ── Order blocks (OrderBlockDetector; reference = zone midpoint) ──
+body     = math.abs(close - open)
+baseline = ta.sma(math.abs(close - open), 20)[1]
+isDisp   = not na(baseline) and baseline > 0 and body > obDispFactor * baseline
+
+findOpposing(bool wantDown) =>
+    int offset = na
+    for i = 1 to 10
+        if wantDown ? close[i] < open[i] : close[i] > open[i]
+            offset := i
+            break
+    offset
+
+float obBullPx = na
+float obBearPx = na
+if isDisp and close > open
+    off = findOpposing(true)
+    if not na(off)
+        obBullPx := (high[off] + low[off]) / 2
+if isDisp and close < open
+    off = findOpposing(false)
+    if not na(off)
+        obBearPx := (high[off] + low[off]) / 2
+
+// ── Export series: titles are the parity contract — do not rename ──
+plot(fvgBullPx,   title = "fvg_bull",   color = color.teal,   style = plot.style_circles)
+plot(fvgBearPx,   title = "fvg_bear",   color = color.maroon, style = plot.style_circles)
+plot(obBullPx,    title = "ob_bull",    color = color.blue,   style = plot.style_circles)
+plot(obBearPx,    title = "ob_bear",    color = color.orange, style = plot.style_circles)
+plot(bosBullPx,   title = "bos_bull",   color = color.green,  style = plot.style_cross)
+plot(bosBearPx,   title = "bos_bear",   color = color.red,    style = plot.style_cross)
+plot(chochBullPx, title = "choch_bull", color = color.lime,   style = plot.style_cross)
+plot(chochBearPx, title = "choch_bear", color = color.fuchsia, style = plot.style_cross)
+plot(sweepBullPx, title = "sweep_bull", color = color.aqua,   style = plot.style_circles)
+plot(sweepBearPx, title = "sweep_bear", color = color.yellow, style = plot.style_circles)

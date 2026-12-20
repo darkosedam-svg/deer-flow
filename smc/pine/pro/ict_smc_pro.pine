@@ -1,0 +1,289 @@
+// This Pine Script® code is subject to the terms of the Mozilla Public License 2.0
+// © [your TradingView username]
+//
+// ICT/SMC Pro — quality-scored Order Blocks, trend-gated Liquidity Sweep
+// confirmation, Multi-Timeframe confluence, live stats panel, JSON alerts.
+//
+// Educational tool. Not financial advice. Past performance does not guarantee
+// future results. The stats panel reports MEASURED historical frequencies of
+// this chart's own signals with their sample size — it makes no promise about
+// future results, and small samples are labelled as such on the panel itself.
+//
+// PORT NOTE (do not remove): detection semantics are a line-for-line port of
+// smc-research (LiquiditySweepDetector, StructureDetector, FVGDetector,
+// OrderBlockDetector, TrendAlignedSweepStrategy). Any semantic change lands in
+// Python first, golden files regenerate, and the parity harness re-runs
+// (Plan B M4, gate >= 98%). Signals confirm on bar close only; the stats
+// panel's hypothetical outcomes fill at next-bar open with stop-first
+// resolution on ambiguous bars — identical to the Python backtester.
+//@version=6
+indicator("ICT/SMC Pro", overlay = true,
+     max_boxes_count = 500, max_labels_count = 500, max_lines_count = 100)
+
+// ─────────────────────────────── Inputs ───────────────────────────────
+grpSig = "Sweep signals"
+swingStrength  = input.int(3, "Swing strength (bars each side)", minval = 2, maxval = 10, group = grpSig,
+     tooltip = "Pivot confirmation needs this many bars on each side; signals appear this many bars after the pivot and never repaint.")
+atrStopMult    = input.float(2.0, "Stop distance (ATR multiple)", minval = 0.5, maxval = 5.0, step = 0.5, group = grpSig,
+     tooltip = "Hypothetical stop used by the stats panel and alert payloads: sweep-bar extreme ± this many ATR(14). Research note: tighter stops were measurably uneconomic after costs.")
+targetR        = input.float(2.0, "Target (R multiple)", minval = 0.5, maxval = 5.0, step = 0.5, group = grpSig)
+timeStopBars   = input.int(24, "Time stop (bars)", minval = 5, maxval = 200, group = grpSig,
+     tooltip = "Hypothetical position exits at close after this many bars if neither stop nor target is hit.")
+trendGate      = input.bool(true, "Only signal with the trend", group = grpSig,
+     tooltip = "Take sell-side sweeps (long) only in a bullish structure trend and buy-side sweeps (short) only in a bearish one. In testing this measurably reduced counter-trend losses.")
+
+grpMTF = "Multi-timeframe confluence"
+useMTF         = input.bool(true, "Require higher-timeframe trend agreement", group = grpMTF)
+mtfTimeframe   = input.timeframe("240", "Higher timeframe", group = grpMTF,
+     tooltip = "The higher timeframe's structure trend (same BOS/CHoCH logic) must agree with the signal direction. Uses the PRIOR confirmed higher-TF value with lookahead off — no repainting.")
+
+grpOB = "Order blocks (quality-scored)"
+showOB         = input.bool(true, "Show scored order blocks", group = grpOB)
+obDispFactor   = input.float(2.0, "Displacement factor", minval = 1.1, maxval = 5.0, step = 0.1, group = grpOB)
+obMaxActive    = input.int(20, "Max OBs kept on chart", minval = 5, maxval = 60, group = grpOB)
+colOBBull      = input.color(color.new(color.blue, 72),   "Bullish OB", group = grpOB)
+colOBBear      = input.color(color.new(color.orange, 72), "Bearish OB", group = grpOB)
+
+grpPanel = "Stats panel"
+showPanel      = input.bool(true, "Show live stats panel", group = grpPanel,
+     tooltip = "Measured outcomes of THIS chart's signals under the stop/target rules above: hit rate, average R, and the sample size it rests on. Below 30 samples the panel says the numbers are provisional.")
+panelPos       = input.string("top_right", "Panel position", options = ["top_right", "top_left", "bottom_right", "bottom_left"], group = grpPanel)
+
+grpAlert = "Alerts"
+alertsOn       = input.bool(true, "Fire JSON alerts on signals", group = grpAlert,
+     tooltip = "alert() payload is JSON (symbol, timeframe, signal, direction, entry hint, stop, target). Designed for webhook relays; see the docs for the template.")
+
+// ───────────────────────── Shared primitives ─────────────────────────
+atr = ta.atr(14)
+
+// Structure trend (identical delay semantics to StructureDetector).
+var float lastSwingHigh = na
+var float lastSwingLow  = na
+var bool  highBroken    = false
+var bool  lowBroken     = false
+var int   trendDir      = 0  // 1 bullish, -1 bearish, 0 none
+
+ph = ta.pivothigh(high, swingStrength, swingStrength)
+pl = ta.pivotlow(low, swingStrength, swingStrength)
+if not na(ph)
+    lastSwingHigh := ph
+    highBroken := false
+if not na(pl)
+    lastSwingLow := pl
+    lowBroken := false
+if not na(lastSwingHigh) and not highBroken and close > lastSwingHigh
+    highBroken := true
+    trendDir := 1
+if not na(lastSwingLow) and not lowBroken and close < lastSwingLow
+    lowBroken := true
+    trendDir := -1
+
+// Higher-timeframe trend: same computation evaluated in the higher context.
+// [1] + lookahead_off = last CONFIRMED higher-TF value; never repaints.
+htfTrend = request.security(syminfo.tickerid, mtfTimeframe, trendDir[1],
+     lookahead = barmerge.lookahead_off)
+
+// ───────────── Liquidity sweep detection (Lite semantics) ─────────────
+var array<float> liqHighs = array.new_float()
+var array<float> liqLows  = array.new_float()
+
+bool sweepBull = false  // sell-side liquidity taken, close back above → long context
+bool sweepBear = false
+float sweptLevel = na
+
+if array.size(liqHighs) > 0
+    for i = array.size(liqHighs) - 1 to 0
+        lvl = array.get(liqHighs, i)
+        if high > lvl and close < lvl
+            array.remove(liqHighs, i)
+            sweepBear := true
+            sweptLevel := lvl
+        else if close > lvl
+            array.remove(liqHighs, i)
+if array.size(liqLows) > 0
+    for i = array.size(liqLows) - 1 to 0
+        lvl = array.get(liqLows, i)
+        if low < lvl and close > lvl
+            array.remove(liqLows, i)
+            sweepBull := true
+            sweptLevel := lvl
+        else if close < lvl
+            array.remove(liqLows, i)
+
+if not na(ph)
+    array.push(liqHighs, ph)
+    if array.size(liqHighs) > 50
+        array.shift(liqHighs)
+if not na(pl)
+    array.push(liqLows, pl)
+    if array.size(liqLows) > 50
+        array.shift(liqLows)
+
+// ───────────────────────── Signal qualification ─────────────────────────
+bool gateLong  = (not trendGate or trendDir == 1)  and (not useMTF or htfTrend == 1)
+bool gateShort = (not trendGate or trendDir == -1) and (not useMTF or htfTrend == -1)
+
+bool signalLong  = sweepBull and gateLong and not na(atr)
+bool signalShort = sweepBear and gateShort and not na(atr)
+
+float longStop  = low - atrStopMult * atr
+float shortStop = high + atrStopMult * atr
+
+if signalLong
+    label.new(bar_index, low, "▲ SWEEP", style = label.style_label_up,
+         color = color.new(color.teal, 15), textcolor = color.white, size = size.small,
+         tooltip = "Sell-side sweep + trend agreement. Hypothetical: entry next open, stop " + str.tostring(longStop, format.mintick))
+if signalShort
+    label.new(bar_index, high, "▼ SWEEP", style = label.style_label_down,
+         color = color.new(color.maroon, 15), textcolor = color.white, size = size.small,
+         tooltip = "Buy-side sweep + trend agreement. Hypothetical: entry next open, stop " + str.tostring(shortStop, format.mintick))
+
+// ───────────── Order blocks with quality score (Pro feature) ─────────────
+// Score components (weights are presets; the research repo owns calibration):
+//   displacement magnitude (0-40), volume imbalance (0-30), trend alignment (0-30).
+var obBoxes  = array.new_box()
+var obIsBull = array.new_bool()
+
+body      = math.abs(close - open)
+baseline  = ta.sma(math.abs(close - open), 20)[1]
+volBase   = ta.sma(volume, 20)[1]
+isDisp    = showOB and not na(baseline) and baseline > 0 and body > obDispFactor * baseline
+dispBull  = isDisp and close > open
+dispBear  = isDisp and close < open
+
+if array.size(obBoxes) > 0
+    for i = array.size(obBoxes) - 1 to 0
+        b = array.get(obBoxes, i)
+        isBull = array.get(obIsBull, i)
+        hit = isBull ? low <= box.get_top(b) : high >= box.get_bottom(b)
+        if hit
+            box.delete(b)
+            array.remove(obBoxes, i)
+            array.remove(obIsBull, i)
+        else
+            box.set_right(b, bar_index)
+
+obScore() =>
+    dispPts  = math.min(40.0, 40.0 * (body / (obDispFactor * baseline)) / 2.0)
+    volPts   = na(volBase) or volBase == 0 ? 15.0 : math.min(30.0, 30.0 * (volume / volBase) / 3.0)
+    trendPts = (close > open ? trendDir == 1 : trendDir == -1) ? 30.0 : 10.0
+    math.round(dispPts + volPts + trendPts)
+
+findOpposing(bool wantDown) =>
+    int offset = na
+    for i = 1 to 10
+        if wantDown ? close[i] < open[i] : close[i] > open[i]
+            offset := i
+            break
+    offset
+
+if dispBull
+    off = findOpposing(true)
+    if not na(off)
+        score = obScore()
+        array.push(obBoxes, box.new(bar_index - off, high[off], bar_index, low[off],
+             border_color = na, bgcolor = colOBBull,
+             text = "OB " + str.tostring(score), text_color = color.white, text_size = size.tiny))
+        array.push(obIsBull, true)
+if dispBear
+    off = findOpposing(false)
+    if not na(off)
+        score = obScore()
+        array.push(obBoxes, box.new(bar_index - off, high[off], bar_index, low[off],
+             border_color = na, bgcolor = colOBBear,
+             text = "OB " + str.tostring(score), text_color = color.white, text_size = size.tiny))
+        array.push(obIsBull, false)
+
+if array.size(obBoxes) > obMaxActive
+    box.delete(array.shift(obBoxes))
+    array.shift(obIsBull)
+
+// ─────────── Stats panel: measured outcomes, engine-identical ───────────
+// One hypothetical position at a time; entry at next bar open; stop-first on
+// bars touching both stop and target; time stop at close. Mirrors
+// smc_research.engine.backtester exactly so panel numbers are parity-checkable.
+var int   pendingDir  = 0      // +1/-1 queued this bar, fills next bar open
+var float pendingStop = na
+var int   posDir      = 0
+var float posEntry    = na
+var float posStop     = na
+var float posTarget   = na
+var int   posBars     = 0
+
+var int   nTrades  = 0
+var int   nWins    = 0
+var float sumR     = 0.0
+
+// 1) Fill last bar's pending signal at THIS bar's open.
+if pendingDir != 0 and posDir == 0
+    risk = pendingDir == 1 ? open - pendingStop : pendingStop - open
+    if risk > 0
+        posDir := pendingDir
+        posEntry := open
+        posStop := pendingStop
+        posTarget := pendingDir == 1 ? open + targetR * risk : open - targetR * risk
+        posBars := 0
+pendingDir := 0
+pendingStop := na
+
+// 2) Manage the open hypothetical on this bar.
+if posDir != 0
+    bool hitStop   = posDir == 1 ? low <= posStop : high >= posStop
+    bool hitTarget = posDir == 1 ? high >= posTarget : low <= posTarget
+    float realized = na
+    if hitStop
+        realized := -1.0
+    else if hitTarget
+        realized := targetR
+    else
+        posBars += 1
+        if posBars >= timeStopBars
+            risk = math.abs(posEntry - posStop)
+            realized := (posDir == 1 ? close - posEntry : posEntry - close) / risk
+    if not na(realized)
+        nTrades += 1
+        nWins += realized > 0 ? 1 : 0
+        sumR += realized
+        posDir := 0
+
+// 3) Queue this bar's signal (fills next bar).
+if signalLong and posDir == 0
+    pendingDir := 1
+    pendingStop := longStop
+if signalShort and posDir == 0
+    pendingDir := -1
+    pendingStop := shortStop
+
+// Panel rendering on the last bar.
+posFromString(s) =>
+    s == "top_left" ? position.top_left : s == "bottom_right" ? position.bottom_right :
+         s == "bottom_left" ? position.bottom_left : position.top_right
+
+if showPanel and barstate.islast
+    var table panel = table.new(posFromString(panelPos), 2, 5, border_width = 1,
+         bgcolor = color.new(color.black, 20), border_color = color.new(color.gray, 60))
+    hitRate = nTrades > 0 ? 100.0 * nWins / nTrades : 0.0
+    avgR    = nTrades > 0 ? sumR / nTrades : 0.0
+    table.cell(panel, 0, 0, "Measured on this chart", text_color = color.white, text_size = size.small)
+    table.cell(panel, 1, 0, syminfo.ticker + " " + timeframe.period, text_color = color.gray, text_size = size.small)
+    table.cell(panel, 0, 1, "Sample size", text_color = color.white, text_size = size.small)
+    table.cell(panel, 1, 1, str.tostring(nTrades), text_color = color.white, text_size = size.small)
+    table.cell(panel, 0, 2, "Hit rate", text_color = color.white, text_size = size.small)
+    table.cell(panel, 1, 2, nTrades > 0 ? str.tostring(hitRate, "#.1") + "%" : "—", text_color = color.white, text_size = size.small)
+    table.cell(panel, 0, 3, "Avg R / signal", text_color = color.white, text_size = size.small)
+    table.cell(panel, 1, 3, nTrades > 0 ? str.tostring(avgR, "#.##") + "R" : "—", text_color = avgR >= 0 ? color.teal : color.orange, text_size = size.small)
+    footer = nTrades < 30 ? "⚠ n<30: provisional, not evidence" : "history, not a forecast"
+    table.cell(panel, 0, 4, footer, text_color = color.yellow, text_size = size.tiny)
+    table.cell(panel, 1, 4, "stop " + str.tostring(atrStopMult, "#.#") + "×ATR → " + str.tostring(targetR, "#.#") + "R", text_color = color.gray, text_size = size.tiny)
+
+// ─────────────────────────── JSON alerts ───────────────────────────
+alertPayload(string sig, string dir, float stopPx, float tgtPx) =>
+    '{"source":"ict_smc_pro","symbol":"' + syminfo.ticker + '","exchange":"' + syminfo.prefix +
+     '","timeframe":"' + timeframe.period + '","signal":"' + sig + '","direction":"' + dir +
+     '","close":' + str.tostring(close) + ',"stop":' + str.tostring(stopPx) +
+     ',"target":' + str.tostring(tgtPx) + ',"bar_time":"' + str.format_time(time, "yyyy-MM-dd'T'HH:mm:ss'Z'", "UTC") + '"}'
+
+if alertsOn and signalLong
+    alert(alertPayload("sweep_confirmation", "long", longStop, close + targetR * (close - longStop)), alert.freq_once_per_bar_close)
+if alertsOn and signalShort
+    alert(alertPayload("sweep_confirmation", "short", shortStop, close - targetR * (shortStop - close)), alert.freq_once_per_bar_close)
