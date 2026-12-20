@@ -6,17 +6,20 @@ import pytest
 from fastapi.testclient import TestClient
 
 SECRET = "test-secret"
+ADMIN = "test-admin-token"
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{tmp_path}/test.db")
     monkeypatch.setenv("LEMONSQUEEZY_SIGNING_SECRET", SECRET)
+    monkeypatch.setenv("OPS_ADMIN_TOKEN", ADMIN)
     from app.db import reset_engine
     from app.main import app
 
     reset_engine()  # next engine use picks up the temp DATABASE_URL
-    with TestClient(app) as c:
+    # Admin bearer is sent by default; the webhook route ignores it.
+    with TestClient(app, headers={"Authorization": f"Bearer {ADMIN}"}) as c:
         yield c
     reset_engine()
 

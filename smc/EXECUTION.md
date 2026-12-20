@@ -35,7 +35,7 @@ tests) so splitting out is `git mv` + push, no rework:
 | M3 backtest + PDF report | **Mon 24 Aug** | 🟡 **Pipeline done & exit criterion met**: one command (`scripts/run_backtest.py`) regenerates the report — walk-forward (6m/3m), per-instrument costs, bootstrap CIs, drawdown-annotated equity curve, sample sizes everywhere. Ran live on 125k real BTC 15m bars. **Remaining:** EURUSD + ES/SPX CSVs, strategy research (see finding below), PDF (WeasyPrint at deploy) |
 | M4 parity harness ≥98% | Mon 24 Aug | 🟡 `parity/diff.py` built + self-tested; **parity Pine variant now written** (`pine/parity/`). Remaining: one chart CSV export from you, run the gate |
 | M5 Pro script | Mon 7 Sep | 🟡 **Drafted** (`pine/pro/ict_smc_pro.pine`): trend-gated sweep signals (research-backed ATR×2 stops), quality-scored OBs, MTF confluence (`lookahead_off`, prior confirmed value), engine-identical live stats panel with sample-size honesty, JSON alerts. Needs: TradingView compile, M4 parity pass, panel-vs-Python check |
-| M6 payment stack tested live | **Mon 14 Sep** | 🟡 Core scaffold done+tested: HMAC verify, idempotency, entitlements, grant/revoke queue, lifetime-immunity. Remaining: email/Discord workers, reconciliation, admin auth, live €1 test |
+| M6 payment stack tested live | **Mon 14 Sep** | 🟢 **Engineering complete** (17 tests): HMAC webhook, idempotency, entitlements, grant/revoke queue, admin auth (fail-closed), notification outbox + worker (SMTP email, Discord ops channel, retry accounting), reconciliation endpoint with drift→ops-queue items. **Remaining: the live €1 purchase test (manual, yours) + deploy** |
 | M7 forward-test automation | Mon 28 Sep | ⬜ Not started |
 
 ## Research finding (session 5) — FVG-retrace family RETIRED decisively

@@ -82,3 +82,37 @@ class OpsItem(Base):
     status: Mapped[OpsStatus] = mapped_column(Enum(OpsStatus), default=OpsStatus.pending)
     created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     done_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class NotificationKind(enum.StrEnum):
+    welcome_email = "welcome_email"
+    discord_notify = "discord_notify"
+
+
+class NotificationStatus(enum.StrEnum):
+    pending = "pending"
+    sent = "sent"
+    failed = "failed"
+
+
+class Notification(Base):
+    """Outbox for side effects of entitlement changes. Rows are written in the
+    same transaction as the webhook processing; a worker (cron-driven) sends
+    them with retry accounting. No Celery/Redis at this scale — Plan B's
+    worker tier is one cron hitting /ops/outbox/process (decision recorded
+    in the README)."""
+
+    __tablename__ = "notifications"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    kind: Mapped[NotificationKind] = mapped_column(Enum(NotificationKind))
+    recipient: Mapped[str] = mapped_column(String(255))  # email or channel marker
+    subject: Mapped[str] = mapped_column(String(255))
+    body: Mapped[str] = mapped_column(Text)
+    status: Mapped[NotificationStatus] = mapped_column(
+        Enum(NotificationStatus), default=NotificationStatus.pending
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    created_at: Mapped[dt.datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    sent_at: Mapped[dt.datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

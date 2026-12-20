@@ -24,6 +24,8 @@ from sqlalchemy.orm import Session
 from app.models import (
     Entitlement,
     EntitlementStatus,
+    Notification,
+    NotificationKind,
     OpsAction,
     OpsItem,
     Tier,
@@ -135,6 +137,31 @@ def _grant(
     session.add(
         OpsItem(action=OpsAction.grant, tv_username=ent.tv_username, tier=tier, reason=reason)
     )
+    # Outbox: welcome email + ops-channel notice (sent by the worker, Plan B M6).
+    if email:
+        discord_invite = os.environ.get("DISCORD_INVITE_URL", "")
+        session.add(
+            Notification(
+                kind=NotificationKind.welcome_email,
+                recipient=email,
+                subject=f"Your {tier.value.title()} access — activation within 12 hours",
+                body=(
+                    f"Thanks for your purchase!\n\n"
+                    f"TradingView access for '{ent.tv_username}' is granted manually and "
+                    f"will be active within 12 hours (usually much faster).\n\n"
+                    f"Docs and alert templates: see the welcome guide.\n"
+                    + (f"Discord: {discord_invite}\n" if discord_invite else "")
+                ),
+            )
+        )
+    session.add(
+        Notification(
+            kind=NotificationKind.discord_notify,
+            recipient="ops",
+            subject="grant",
+            body=f"🟢 GRANT {tier.value} → `{ent.tv_username}` ({reason})",
+        )
+    )
 
 
 def _revoke(session: Session, email: str, tv_username: str, tier: Tier, reason: str) -> None:
@@ -150,4 +177,12 @@ def _revoke(session: Session, email: str, tv_username: str, tier: Tier, reason: 
         tv_username = ent.tv_username
     session.add(
         OpsItem(action=OpsAction.revoke, tv_username=tv_username, tier=tier, reason=reason)
+    )
+    session.add(
+        Notification(
+            kind=NotificationKind.discord_notify,
+            recipient="ops",
+            subject="revoke",
+            body=f"🔴 REVOKE {tier.value} → `{tv_username}` ({reason})",
+        )
     )
